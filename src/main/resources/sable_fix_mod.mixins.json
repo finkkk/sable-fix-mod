@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.finkkk.sable_fix.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "BlockMixin",
+    "SubLevelAssemblyHelperMixin"
+  ],
+  "client": [],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}
