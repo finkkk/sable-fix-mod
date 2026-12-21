@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** 在 Sable 保存方块实体 NBT 后，清理仍留在原位置的库存数据。 */
 public final class InventoryClearHelper {
@@ -45,6 +46,10 @@ public final class InventoryClearHelper {
     }
 
     public static void clearInventory(Object object) {
+        clearInventory(object, Clearable::tryClear);
+    }
+
+    public static void clearInventory(Object object, Consumer<Object> originalCall) {
         if (object == null) {
             return;
         }
@@ -75,9 +80,9 @@ public final class InventoryClearHelper {
             }
         }
 
-        // 无论额外兼容修复是否成功，都保留 Sable 原本的 Clearable 行为。
+        // 无论额外兼容修复是否成功，都会执行原本的调用（可能被 SableAssemblyFix 等模组拦截，或默认的 Clearable.tryClear）。
         try {
-            Clearable.tryClear(object);
+            originalCall.accept(object);
         } catch (Exception exception) {
             SableFixMod.LOGGER.error("[SableFix] Sable Clearable cleanup failed", exception);
         }

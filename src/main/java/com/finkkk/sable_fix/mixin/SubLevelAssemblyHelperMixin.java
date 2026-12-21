@@ -2,6 +2,7 @@ package com.finkkk.sable_fix.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.finkkk.sable_fix.config.SableFixConfig;
 import com.finkkk.sable_fix.util.AssemblyMoveGuard;
 import com.finkkk.sable_fix.util.InventoryClearHelper;
@@ -12,7 +13,6 @@ import net.minecraft.world.level.block.Block;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(value = SubLevelAssemblyHelper.class, remap = false)
 public abstract class SubLevelAssemblyHelperMixin {
@@ -44,7 +44,7 @@ public abstract class SubLevelAssemblyHelperMixin {
         }
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "moveBlocks",
             at = @At(
                     value = "INVOKE",
@@ -52,8 +52,8 @@ public abstract class SubLevelAssemblyHelperMixin {
             ),
             require = 1
     )
-    private static void sableFix$tryClear(Object object) {
-        InventoryClearHelper.clearInventory(object);
+    private static void sableFix$tryClear(Object object, Operation<Void> original) {
+        InventoryClearHelper.clearInventory(object, original::call);
     }
 
     @ModifyArg(
