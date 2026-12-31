@@ -5,6 +5,7 @@ import com.finkkk.sable_fix.config.SableFixConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.RandomizableContainer;
 import net.minecraft.world.item.ItemStack;
@@ -13,6 +14,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.IItemHandlerModifiable;
+import net.neoforged.neoforge.items.wrapper.InvWrapper;
 
 import java.lang.reflect.Field;
 import java.util.Collections;
@@ -55,32 +57,15 @@ public final class InventoryClearHelper {
         }
 
         if (object instanceof BlockEntity blockEntity) {
-            if (SableFixConfig.createTableClothCompatibility()) {
-                try {
-                    clearCreateTableCloth(blockEntity);
-                } catch (Exception exception) {
-                    SableFixMod.LOGGER.error(
-                            "[SableFix] Failed to clear Create table cloth items at {}",
-                            blockEntity.getBlockPos(),
-                            exception
-                    );
-                }
-            }
-
-            if (SableFixConfig.fixInventoryDuplication()) {
-                try {
-                    clearBlockEntityInventories(blockEntity);
-                } catch (Exception exception) {
-                    SableFixMod.LOGGER.error(
-                            "[SableFix] Failed to clear block entity inventory at {}",
-                            blockEntity.getBlockPos(),
-                            exception
-                    );
-                }
-            }
+            Set<IItemHandler> seenHandlers = Collections.newSetFromMap(new IdentityHashMap<>());
+            clearExtraBlockEntityInventories(blockEntity, seenHandlers);
         }
 
         // 无论额外兼容修复是否成功，都会执行原本的调用（可能被 SableAssemblyFix 等模组拦截，或默认的 Clearable.tryClear）。
+        invokeOriginalClear(object, originalCall);
+    }
+
+    public static void invokeOriginalClear(Object object, Consumer<Object> originalCall) {
         try {
             originalCall.accept(object);
         } catch (Exception exception) {
@@ -88,7 +73,51 @@ public final class InventoryClearHelper {
         }
     }
 
-    private static void clearBlockEntityInventories(BlockEntity blockEntity) {
+    public static void clearDeferredBlockEntities(List<BlockEntity> blockEntities) {
+        Set<BlockEntity> seenBlockEntities = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<IItemHandler> seenHandlers = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        for (BlockEntity blockEntity : blockEntities) {
+            if (blockEntity == null || !seenBlockEntities.add(blockEntity) || blockEntity.isRemoved()) {
+                continue;
+            }
+
+            Level level = blockEntity.getLevel();
+            if (level == null || level.getBlockEntity(blockEntity.getBlockPos()) != blockEntity) {
+                continue;
+            }
+
+            clearExtraBlockEntityInventories(blockEntity, seenHandlers);
+        }
+    }
+
+    private static void clearExtraBlockEntityInventories(BlockEntity blockEntity, Set<IItemHandler> seenHandlers) {
+        if (SableFixConfig.createTableClothCompatibility()) {
+            try {
+                clearCreateTableCloth(blockEntity);
+            } catch (Exception exception) {
+                SableFixMod.LOGGER.error(
+                        "[SableFix] Failed to clear Create table cloth items at {}",
+                        blockEntity.getBlockPos(),
+                        exception
+                );
+            }
+        }
+
+        if (SableFixConfig.fixInventoryDuplication()) {
+            try {
+                clearBlockEntityInventories(blockEntity, seenHandlers);
+            } catch (Exception exception) {
+                SableFixMod.LOGGER.error(
+                        "[SableFix] Failed to clear block entity inventory at {}",
+                        blockEntity.getBlockPos(),
+                        exception
+                );
+            }
+        }
+    }
+
+    private static void clearBlockEntityInventories(BlockEntity blockEntity, Set<IItemHandler> seenHandlers) {
         boolean changed = false;
 
         if (blockEntity instanceof RandomizableContainer randomizableContainer) {
@@ -108,7 +137,7 @@ public final class InventoryClearHelper {
         boolean preserveBackpack = SableFixConfig.sophisticatedBackpacksCompatibility()
                 && SOPHISTICATED_BACKPACK_TYPES.get(blockEntity.getClass());
         if (!preserveBackpack) {
-            changed |= clearItemHandlerCapabilities(blockEntity);
+            changed |= clearItemHandlerCapabilities(blockEntity, seenHandlers);
         }
 
         if (changed) {
@@ -203,21 +232,22 @@ public final class InventoryClearHelper {
         return false;
     }
 
-    private static boolean clearItemHandlerCapabilities(BlockEntity blockEntity) {
+    private static boolean clearItemHandlerCapabilities(BlockEntity blockEntity, Set<IItemHandler> seenHandlers) {
         Level level = blockEntity.getLevel();
         if (level == null) {
             return false;
         }
 
         BlockPos pos = blockEntity.getBlockPos();
-        Set<IItemHandler> seenHandlers = Collections.newSetFromMap(new IdentityHashMap<>());
         boolean changed = clearHandler(
+                blockEntity,
                 level.getCapability(Capabilities.ItemHandler.BLOCK, pos, null),
                 seenHandlers
         );
 
         for (Direction direction : CAPABILITY_SIDES) {
             changed |= clearHandler(
+                    blockEntity,
                     level.getCapability(Capabilities.ItemHandler.BLOCK, pos, direction),
                     seenHandlers
             );
@@ -226,9 +256,17 @@ public final class InventoryClearHelper {
         return changed;
     }
 
-    private static boolean clearHandler(IItemHandler handler, Set<IItemHandler> seenHandlers) {
+    private static boolean clearHandler(BlockEntity blockEntity, IItemHandler handler, Set<IItemHandler> seenHandlers) {
         if (handler == null || !seenHandlers.add(handler)) {
             return false;
+        }
+
+        if (handler instanceof InvWrapper invWrapper) {
+            Container wrapped = invWrapper.getInv();
+            if (wrapped == blockEntity
+                    || (blockEntity instanceof Container && wrapped instanceof CompoundContainer)) {
+                return false;
+            }
         }
 
         boolean changed = false;

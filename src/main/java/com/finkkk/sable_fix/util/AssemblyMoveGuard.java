@@ -6,10 +6,13 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.List;
 
 /**
  * 保存当前服务端线程上的 Sable 方块搬运上下文。
@@ -28,7 +31,8 @@ public final class AssemblyMoveGuard {
                              SubLevelAssemblyHelper.AssemblyTransform transform,
                              Iterable<BlockPos> blocks,
                              boolean suppressDrops,
-                             boolean skipShapeUpdates) {
+                             boolean skipShapeUpdates,
+                             boolean deferInventoryClear) {
         LongSet sourcePositions = null;
         LongSet destinationPositions = null;
 
@@ -56,7 +60,8 @@ public final class AssemblyMoveGuard {
                 transform.getLevel(),
                 sourcePositions,
                 destinationPositions,
-                skipShapeUpdates
+                skipShapeUpdates,
+                deferInventoryClear ? new ArrayList<>() : null
         ));
     }
 
@@ -98,11 +103,43 @@ public final class AssemblyMoveGuard {
                 && contexts.peek().skipShapeUpdates();
     }
 
+    public static boolean deferInventoryClear(BlockEntity blockEntity) {
+        Deque<MoveContext> contexts = CONTEXTS.get();
+        if (contexts == null || contexts.isEmpty()) {
+            return false;
+        }
+
+        List<BlockEntity> deferred = contexts.peek().deferredClearBlockEntities();
+        if (deferred == null) {
+            return false;
+        }
+
+        deferred.add(blockEntity);
+        return true;
+    }
+
+    public static void flushDeferredInventoryClears() {
+        Deque<MoveContext> contexts = CONTEXTS.get();
+        if (contexts == null || contexts.isEmpty()) {
+            return;
+        }
+
+        List<BlockEntity> deferred = contexts.peek().deferredClearBlockEntities();
+        if (deferred == null || deferred.isEmpty()) {
+            return;
+        }
+
+        List<BlockEntity> pending = new ArrayList<>(deferred);
+        deferred.clear();
+        InventoryClearHelper.clearDeferredBlockEntities(pending);
+    }
+
     private record MoveContext(Level sourceLevel,
                                Level destinationLevel,
                                LongSet sourcePositions,
                                LongSet destinationPositions,
-                               boolean skipShapeUpdates) {
+                               boolean skipShapeUpdates,
+                               List<BlockEntity> deferredClearBlockEntities) {
 
         private boolean containsDropPosition(Level level, long packedPos) {
             return (level == sourceLevel

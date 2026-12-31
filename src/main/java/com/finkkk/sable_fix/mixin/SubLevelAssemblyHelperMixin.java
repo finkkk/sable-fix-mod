@@ -10,9 +10,12 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = SubLevelAssemblyHelper.class, remap = false)
 public abstract class SubLevelAssemblyHelperMixin {
@@ -24,7 +27,9 @@ public abstract class SubLevelAssemblyHelperMixin {
                                                  Operation<Void> original) {
         boolean suppressDrops = SableFixConfig.fixAssemblyBlockDrops();
         boolean skipShapeUpdates = SableFixConfig.fixAttachedBlockDuplication();
-        if (!suppressDrops && !skipShapeUpdates) {
+        boolean deferInventoryClear = SableFixConfig.fixInventoryDuplication()
+                || SableFixConfig.createTableClothCompatibility();
+        if (!suppressDrops && !skipShapeUpdates && !deferInventoryClear) {
             original.call(level, transform, blocks);
             return;
         }
@@ -34,7 +39,8 @@ public abstract class SubLevelAssemblyHelperMixin {
                 transform,
                 blocks,
                 suppressDrops,
-                skipShapeUpdates
+                skipShapeUpdates,
+                deferInventoryClear
         );
 
         try {
@@ -53,7 +59,27 @@ public abstract class SubLevelAssemblyHelperMixin {
             require = 1
     )
     private static void sableFix$tryClear(Object object, Operation<Void> original) {
+        if (object instanceof BlockEntity blockEntity
+                && AssemblyMoveGuard.deferInventoryClear(blockEntity)) {
+            InventoryClearHelper.invokeOriginalClear(object, original::call);
+            return;
+        }
+
         InventoryClearHelper.clearInventory(object, original::call);
+    }
+
+    @Inject(
+            method = "moveBlocks",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Ldev/ryanhcode/sable/platform/SableAssemblyPlatform;setIgnoreOnPlace(Lnet/minecraft/world/level/Level;Z)V",
+                    ordinal = 1,
+                    shift = At.Shift.AFTER
+            ),
+            require = 1
+    )
+    private static void sableFix$flushDeferredInventoryClears(CallbackInfo ci) {
+        AssemblyMoveGuard.flushDeferredInventoryClears();
     }
 
     @ModifyArg(
